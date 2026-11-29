@@ -1,0 +1,74 @@
+server:
+  port: ${PORT:8081}
+  shutdown: graceful
+  tomcat:
+    threads:
+      max: 400
+    accept-count: 200
+
+spring:
+  application:
+    name: seatsurge
+  datasource:
+    url: ${DB_URL:jdbc:postgresql://localhost:5432/seatsurge}
+    username: ${DB_USER:postgres}
+    password: ${DB_PASSWORD:root}
+    hikari:
+      maximum-pool-size: 20
+      connection-timeout: 3000
+  sql:
+    init:
+      mode: always
+      continue-on-error: false
+  data:
+    redis:
+      host: ${REDIS_HOST:localhost}
+      port: ${REDIS_PORT:6379}
+      timeout: 800ms
+      connect-timeout: 800ms
+  lifecycle:
+    timeout-per-shutdown-phase: 10s
+
+management:
+  endpoints:
+    web:
+      exposure:
+        include: health,info
+  endpoint:
+    health:
+      show-details: always
+  health:
+    redis:
+      enabled: true
+
+seatsurge:
+  instance-id: ${INSTANCE_ID:app-${PORT:8081}}
+  admin-key: ${ADMIN_KEY:admin}
+  session-secret: ${SESSION_SECRET:change-me-before-the-demo-0123456789}
+  hold-ttl-ms: 120000          # 2 minute hold
+  pay-extend-ms: 30000         # while paying, hold deadline is pushed to at least now + this
+  hold-grace-ms: 0
+  sweep-interval-ms: 500       # expired holds are released within ~0.5 s (spec: < 5 s)
+  seat-cache-ttl-ms: 250       # local single-flight cache for GET /seats (cache hit ratio metric)
+  queue:
+    required: true             # admit token needed for /holds and /checkout (toggle in /api/admin/config)
+    max-active: 300            # admitted shoppers at once
+    per-tick: 20               # people admitted per tick
+    tick-ms: 1000
+    min-interval-ms: 800       # global (all instances) admission pacing, enforced inside Redis
+    admit-ttl-ms: 600000       # 10 minutes to shop after admission
+  limits:                      # token buckets: capacity / refill per second (per user, per IP)
+    read:    { user-cap: 60, user-refill: 30, ip-cap: 3000, ip-refill: 2000 }
+    write:   { user-cap: 10, user-refill: 3,  ip-cap: 400, ip-refill: 150 }
+    poll:    { user-cap: 10, user-refill: 3,  ip-cap: 1500, ip-refill: 800 }
+    session: { user-cap: 20, user-refill: 5,  ip-cap: 600, ip-refill: 200 }
+  bot:
+    mode: enforce              # enforce | monitor | off  (runtime toggle via /api/admin/config)
+  payment:
+    failure-rate: 0.15         # simulated payment gateway failures (admin can change at runtime)
+    latency-ms: 250
+    breaker-threshold: 5
+    breaker-open-ms: 8000
+    timeout-ms: 3000
+  outbox:
+    drain-interval-ms: 300

@@ -1,0 +1,7 @@
+# Use when PostgreSQL is not available:  java -jar target/seatsurge-backend-1.0.0.jar --spring.profiles.active=h2
+# Both instances share one H2 file through AUTO_SERVER mode, so the two-instance demo still works.
+spring:
+  datasource:
+    url: jdbc:h2:file:./data/seatsurge;AUTO_SERVER=TRUE;MODE=PostgreSQL;DB_CLOSE_ON_EXIT=FALSE
+    username: sa
+    password: ""
