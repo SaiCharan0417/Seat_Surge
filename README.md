@@ -1,72 +1,290 @@
-# SeatSurge Gateway (FastAPI)
+# 🚀 SeatSurge – High-Concurrency Ticket Booking Platform
 
-The single entry point of the platform. It is the "load balancer" the spec asks for.
+**SeatSurge** is a distributed, high-concurrency ticket-booking platform designed to handle the challenges of high-demand ticket sales. It focuses on preventing double bookings, managing simultaneous reservations, handling backend failures, and maintaining a reliable booking experience under heavy traffic.
 
+The platform uses a load-balanced backend architecture with Redis-based coordination to ensure that multiple backend instances operate on shared booking state.
+
+## 🎯 Problem Statement
+
+During high-demand ticket sales, thousands of users may attempt to reserve the same seats simultaneously. Traditional booking systems can struggle with:
+
+- Double booking of seats.
+- Race conditions during concurrent reservations.
+- Excessive traffic and bot requests.
+- Backend server crashes during active bookings.
+- Duplicate payment or checkout processing.
+- Interrupted real-time seat availability updates.
+
+**SeatSurge aims to address these challenges through distributed coordination, intelligent request routing, and fault-tolerant backend services.**
+
+## ✨ Key Features
+
+- **Concurrency Management:** Handles simultaneous booking requests using shared Redis-based coordination.
+- **Double Booking Prevention:** Ensures competing reservation requests do not successfully claim the same seat.
+- **Load Balancing:** Distributes incoming API requests across multiple healthy backend instances.
+- **Automatic Failover:** Redirects requests when a backend instance becomes unavailable.
+- **Health Monitoring:** Continuously monitors backend instance health.
+- **Real-Time Seat Updates:** Uses Server-Sent Events (SSE) to stream seat availability updates.
+- **Safe Request Retries:** Uses idempotency keys to prevent unsafe duplicate checkout execution.
+- **Graceful Outage Handling:** Provides meaningful service-unavailable responses when all backend instances are down.
+- **Performance Testing:** Includes self-tests and load-testing utilities to validate gateway behaviour.
+
+## 🏗️ System Architecture
+
+SeatSurge follows a distributed architecture consisting of a frontend, API gateway, multiple backend instances, and shared data services.
+
+```text
+                  USERS
+                    |
+                    v
+              React Frontend
+                    |
+                    v
+             FastAPI Gateway
+                 :8080
+                    |
+           Load Balancing
+                    |
+          +---------+---------+
+          |                   |
+          v                   v
+    Spring Boot App 1   Spring Boot App 2
+        :8081               :8082
+          |                   |
+          +---------+---------+
+                    |
+              Shared State
+                    |
+             +------+------+
+             |             |
+             v             v
+           Redis       PostgreSQL
 ```
-Browser ──> Gateway :8080 ──┬──> Spring Boot app-1 :8081 ──┐
- (React app served here)    └──> Spring Boot app-2 :8082 ──┼──> Redis + PostgreSQL
-                                                           ┘
+
+### Architecture Components
+
+| Component | Responsibility |
+|---|---|
+| React | User interface and booking experience |
+| FastAPI | Central entry point and request routing |
+| Spring Boot | Booking and backend business logic |
+| Redis | Shared state and coordination across instances |
+| PostgreSQL | Persistent relational data storage |
+
+**Important:** The gateway handles routing and failover. Booking coordination, locking, queueing, and rate limiting belong to the Spring Boot backend and its shared Redis state.
+
+## 🛠️ Technology Stack
+
+| Technology | Purpose |
+|---|---|
+| React | Frontend |
+| FastAPI | API Gateway |
+| Python | Gateway implementation |
+| Java 17 | Backend development |
+| Spring Boot 3.5.6 | Backend framework |
+| Redis | Distributed coordination |
+| PostgreSQL | Database |
+| H2 | Runtime database dependency |
+| Uvicorn | ASGI server |
+| Maven | Java dependency and build management |
+| Server-Sent Events | Real-time updates |
+
+## 📂 Repository Structure
+
+```text
+Seat_Surge/
+│
+├── seatsurge-backend/
+│   ├── pom.xml
+│   └── src/
+│       └── main/
+│
+├── seatsurge-gateway/
+│   ├── app/
+│   ├── tools/
+│   │   ├── selftest.py
+│   │   └── loadtest.py
+│   ├── requirements.txt
+│   ├── run.sh
+│   ├── run.bat
+│   ├── run_stubs.sh
+│   └── run_stubs.bat
+│
+└── README.md
 ```
 
-**It only routes.** Locking, queueing, rate limiting and seat fan-out are built on Redis inside the Spring Boot app (the spec requires that), so every instance enforces the same shared state. The gateway never decides who gets a seat.
+## ⚙️ Getting Started
 
-## Run
+### Prerequisites
+
+Make sure you have the following installed:
+
+- Python 3.10+
+- Java 17+
+- Maven
+- Redis
+- PostgreSQL
+- Node.js and npm (for the React frontend)
+
+### 1. Clone the Repository
 
 ```bash
+git clone https://github.com/SaiCharan0417/Seat_Surge.git
+
+cd Seat_Surge
+```
+
+### 2. Set Up the FastAPI Gateway
+
+```bash
+cd seatsurge-gateway
+
 pip install -r requirements.txt
 ```
 
-1. Build the React app: `cd ../seatsurge-frontend && npm run build` (set `VITE_USE_MOCK=false` in its `.env` first).
-2. Start your two Spring Boot instances on ports 8081 and 8082.
-3. Start the gateway: `./run.sh` (Linux/macOS/WSL) or `run.bat` (Windows).
-4. Open **http://localhost:8080**. The React app and the API share one origin, so there is no CORS to configure.
+### 3. Build the Frontend
 
-No backend yet? `./run_stubs.sh` (or `run_stubs.bat`) starts two fake instances on 8081 and 8082 so you can try the gateway on its own.
+The gateway expects the React frontend to be available in the sibling `seatsurge-frontend` directory.
 
-## Settings (environment variables)
+Set the frontend environment variable:
 
-| Variable | Default | Meaning |
-|---|---|---|
-| `UPSTREAMS` | `http://localhost:8081,http://localhost:8082` | comma-separated backend instances (add a third to scale out) |
-| `FRONTEND_DIST` | `../seatsurge-frontend/dist` (in run scripts) | folder with the built React app |
-| `HEALTH_PATH` | `/actuator/health` | Spring Boot actuator health endpoint |
-| `HEALTH_INTERVAL` | `2` | seconds between health checks |
-| `CONNECT_TIMEOUT` | `1` | seconds to wait for a backend to accept a connection |
-| `READ_TIMEOUT` | `15` | seconds to wait for a backend to answer |
-| `PORT` / `WORKERS` | `8080` / `2` | gateway port and worker processes |
+```env
+VITE_USE_MOCK=false
+```
 
-Your Spring Boot app needs `spring-boot-starter-actuator` so `/actuator/health` exists. Each instance must also answer unhealthy (non-2xx) when it cannot reach Redis, if you want the gateway to stop sending it traffic.
-
-## What it guarantees
-
-- **Round-robin** across healthy instances.
-- **Failover without waiting:** a backend that refuses a connection is ejected immediately, and the request is retried on another instance. Health checks bring it back automatically after a restart.
-- **Never executes a request twice.** Retry rules:
-  - Connection refused or connect timeout: the request never arrived, so it is always retried elsewhere (even a POST).
-  - Timeout or reset after the request was sent: it may have been processed. Retried only if it is idempotent (GET, DELETE, PUT, or a request carrying an `Idempotency-Key`, like `/api/checkout`). Any other POST gets `504` instead.
-- **SSE passthrough, unbuffered:** `/api/stream` is streamed straight through. If the instance dies, the stream closes immediately and the browser's `EventSource` reconnects to a healthy instance (the React app then re-syncs the seat map).
-- **Clean outage answer:** if no instance is up, `/api/**` returns `503 {"error":"NO_BACKEND", "message": ...}`, which the UI turns into a friendly "sales paused, your place is safe" notice. The React app itself is still served.
-- **Forwards the real client IP** in `X-Forwarded-For` so per-IP rate limits in the backend see the user, not the gateway. Read it from that header in Spring (`server.forward-headers-strategy=framework`).
-
-Extra endpoints: `GET /gateway/status` (per-instance up/down, requests served, errors; good for the demo) and `GET /gateway/health`. Every API response carries an `X-Served-By: app-1|app-2` header.
-
-## Prove it works (before the judges do)
+Build the frontend:
 
 ```bash
-python tools/selftest.py       # 22 checks: round-robin, kill -9 failover, SSE, recovery, no double POST
+cd ../seatsurge-frontend
+
+npm install
+npm run build
+```
+
+### 4. Start Backend Instances
+
+Start two Spring Boot backend instances on ports `8081` and `8082`, configured to use the shared Redis and database services.
+
+Ensure that the Spring Boot Actuator health endpoint is available at:
+
+```text
+/actuator/health
+```
+
+### 5. Start the Gateway
+
+Return to the gateway directory.
+
+**Windows:**
+
+```bash
+run.bat
+```
+
+**Linux / macOS / WSL:**
+
+```bash
+./run.sh
+```
+
+The gateway will start at:
+
+```text
+http://localhost:8080
+```
+
+The gateway serves the React frontend and routes API requests through the same origin.
+
+### 6. Run Without a Backend
+
+To test the gateway independently, start its mock backend instances.
+
+**Windows:**
+
+```bash
+run_stubs.bat
+```
+
+**Linux / macOS / WSL:**
+
+```bash
+./run_stubs.sh
+```
+
+This allows you to explore gateway routing and failover without starting the actual Spring Boot services.
+
+## 🧪 Testing & Performance
+
+SeatSurge includes testing utilities to verify the gateway's reliability.
+
+### Gateway Self-Test
+
+```bash
+python tools/selftest.py
+```
+
+The self-test covers:
+
+- Round-robin load balancing.
+- Request and header forwarding.
+- Backend instance failure and recovery.
+- Server-Sent Events streaming.
+- Total backend outage handling.
+- Safe handling of non-idempotent POST requests.
+- Frontend static file serving.
+
+The included self-test is designed to run against isolated mock backend instances.
+
+### Load Testing
+
+```bash
 python tools/loadtest.py --url http://localhost:8080/api/seats --rps 500 --seconds 10
 ```
 
-`selftest.py` starts its own throwaway backends and gateway on ports 18080-18082, so it is safe to run any time.
+An initial gateway benchmark using mock backends recorded:
 
-Measured here on a 2-core sandbox, with fake backends that answer instantly and the load generator on the same machine: 500 rps for 10 s, 0 errors, p50 1.1 ms, p95 1.5 ms, even 50/50 split across instances. That shows the gateway adds about 1 ms. Your real p95 will be dominated by Spring Boot and Redis, so re-run the load test against the real backend.
+| Metric | Result |
+|---|---:|
+| Target request rate | 500 requests/sec |
+| Test duration | 10 seconds |
+| Errors | 0 |
+| p50 latency | 1.1 ms |
+| p95 latency | 1.5 ms |
 
-## Live demo moves
+These are gateway benchmark results from a controlled 2-core sandbox with mock backends, not end-to-end production performance measurements.
 
-| Judge action | What to do / show |
-|---|---|
-| "Stop an instance mid-sale" | stop app-1 (Ctrl+C or kill the process); open `/gateway/status` to show it marked down while the UI keeps working |
-| "Apply heavy load" | `tools/loadtest.py`, then show the dashboard |
-| "Interrupt Redis" | the backend returns 503; the UI shows the pause message and recovers on its own |
+## 🔄 Fault Tolerance
 
-Tip: if you stop an instance with Ctrl+C, Spring Boot's graceful shutdown can keep open SSE connections alive for a while. For an instant switch-over, set `server.shutdown=immediate` or stop it with `kill -9`.
+One of SeatSurge's important design considerations is backend failure during active ticket sales.
+
+When a backend instance becomes unavailable:
+
+1. The gateway detects the failed connection.
+2. The unhealthy instance is temporarily removed from request distribution.
+3. Requests are redirected to another healthy instance where retrying is safe.
+4. Health checks periodically monitor the failed instance.
+5. Once recovered, the instance automatically rejoins the load-balancing pool.
+
+This helps maintain service availability even when individual backend instances fail.
+
+## 🔮 Future Improvements
+
+- Advanced bot detection and prevention.
+- Enhanced payment gateway integration.
+- Distributed waiting-room and queue management.
+- Advanced traffic analytics and monitoring.
+- Horizontal backend scaling.
+- Improved observability and performance monitoring.
+
+## 👥 Team
+
+**Project:** SeatSurge  
+**Domain:** Distributed Systems | Backend Engineering | High-Concurrency Applications
+
+## 📜 License
+
+This project is developed for educational and hackathon purposes.
+
+---
+
+**SeatSurge – Built to handle the rush, without losing the seats.**
